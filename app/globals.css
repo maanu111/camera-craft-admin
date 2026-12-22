@@ -391,6 +391,21 @@
 .a-drop strong { font-size: 13px; font-weight: 500; }
 .a-drop span { font-size: 11px; color: var(--subtle); }
 .a-preview-actions { display: flex; align-items: center; gap: 12px; }
+.a-media[data-video] .a-preview { flex-wrap: wrap; }
+.a-media[data-video] video {
+  flex: none;
+  width: min(100%, 420px);
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #121211;
+}
+.a-transfer { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 13px; }
+.a-transfer span:first-child { overflow-wrap: anywhere; }
+.a-transfer progress { flex: 1; min-width: 80px; accent-color: var(--teal); }
+.a-preview .a-video-preview { display: block; width: min(100%, 420px); aspect-ratio: 16 / 9; }
+.a-video-link { display: flex; gap: 8px; margin-top: 10px; }
+.a-video-link input { flex: 1; min-width: 0; }
 
 /* Centred loading state, instead of a line of grey text at the top left. */
 .a-loading {

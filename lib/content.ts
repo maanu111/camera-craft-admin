@@ -13,6 +13,7 @@ export type Field =
   | { key: string; label: string; type: "textarea"; help?: string }
   | { key: string; label: string; type: "url"; help?: string }
   | { key: string; label: string; type: "image"; help?: string }
+  | { key: string; label: string; type: "video"; help?: string }
   | { key: string; label: string; type: "list"; singular: string; fields: Field[] };
 
 export type SectionDef = {
@@ -54,8 +55,10 @@ export const SECTIONS: SectionDef[] = [
     key: "hero",
     title: "Hero",
     description:
-      "The dark opening screen — background film still, headline, buttons, the image mosaic and the Recent projects bar.",
+      "Edit the opening headline, buttons, showreel and project images. Save changes to publish.",
     fields: [
+      { key: "video", label: "Homepage video", type: "video", help: "Upload a 16:9 MP4 or paste a public video link. It autoplays muted and loops on desktop." },
+      { key: "mobileVideo", label: "Mobile video (optional)", type: "video", help: "Use a smaller MP4 or a public video link for phones. Leave blank to use the homepage video." },
       { key: "bgImage", label: "Background still", type: "image", help: "Darkened behind the headline. Landscape works best." },
       { key: "bgAlt", label: "Background alt text", type: "text" },
       { key: "line1", label: "Headline line 1", type: "text" },
@@ -483,6 +486,8 @@ export const defaultContent: SiteContent = {
     whatsappLabel: "WhatsApp us",
   },
   hero: {
+    video: "/homepage-sample.mp4",
+    mobileVideo: "",
     bgImage: "/campaign-fashion.png",
     bgAlt: "Film crew lighting a set behind the camera",
     line1: "We craft visual",

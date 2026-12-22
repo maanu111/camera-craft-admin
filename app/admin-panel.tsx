@@ -15,6 +15,7 @@ export default function AdminPanel() {
   const [active, setActive] = useState(SECTIONS[0].key);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploads, setUploads] = useState(0);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
@@ -109,9 +110,6 @@ export default function AdminPanel() {
 
   const save = useCallback(
     async (sectionKey: string) => {
-      if (!isSupabaseConfigured) return;
-      setSaving(true);
-      setError("");
       const { error: err } = await supabase
         .from("site_content")
         .upsert({ section: sectionKey, content: content[sectionKey] }, { onConflict: "section" });
@@ -121,20 +119,27 @@ export default function AdminPanel() {
       } else {
         setDirty((prev) => ({ ...prev, [sectionKey]: false }));
         setRemote((prev) => prev.filter((s) => s !== sectionKey));
-        setStatus("Saved — the live site updates within a second.");
       }
-      setSaving(false);
+      return !err;
     },
     [content],
   );
 
   /** One button for everything outstanding — there is no per-section save. */
-  async function saveAll() {
+  const saveAll = useCallback(async () => {
+    if (!isSupabaseConfigured || loading || saving || uploads) return;
     const pending = Object.keys(dirty).filter((key) => dirty[key]);
     if (!pending.length) return;
-    for (const key of pending) await save(key);
-    setStatus(`Saved ${pending.length} section${pending.length > 1 ? "s" : ""}. The live site updates within a second.`);
-  }
+    setSaving(true);
+    setError("");
+    setStatus("");
+    try {
+      for (const key of pending) if (!(await save(key))) return;
+      setStatus(`Saved ${pending.length} section${pending.length > 1 ? "s" : ""}. The live site updates within a second.`);
+    } finally {
+      setSaving(false);
+    }
+  }, [dirty, loading, save, saving, uploads]);
 
   /**
    * Switching section always lands at the top of the new form.
@@ -169,16 +174,16 @@ export default function AdminPanel() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [save]);
+  }, [saveAll]);
 
   // Warn before losing unsaved edits.
   useEffect(() => {
     const anyDirty = Object.values(dirty).some(Boolean);
-    if (!anyDirty) return;
+    if (!anyDirty && !uploads) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+  }, [dirty, uploads]);
 
   /* ---------------------------------------------------------------- */
 
@@ -209,6 +214,7 @@ export default function AdminPanel() {
               key={item.key}
               type="button"
               className="a-nav-item"
+              disabled={uploads > 0}
               aria-current={item.key === active ? "page" : undefined}
               onClick={() => selectSection(item.key)}
             >
@@ -238,17 +244,17 @@ export default function AdminPanel() {
             </div>
           </div>
           <div className="a-head-actions">
-            <button type="button" className="a-btn a-btn-ghost" onClick={() => void load()} disabled={loading || saving}>
+            <button type="button" className="a-btn a-btn-ghost" onClick={() => void load()} disabled={loading || saving || uploads > 0}>
               Reload
             </button>
             <button
               type="button"
               className="a-btn a-btn-solid"
               onClick={() => void saveAll()}
-              disabled={saving || loading || dirtyCount === 0}
+              disabled={saving || loading || uploads > 0 || dirtyCount === 0}
               title="Ctrl/Cmd + S"
             >
-              {saving ? "Saving…" : dirtyCount > 1 ? `Save ${dirtyCount} sections` : dirtyCount === 1 ? "Save changes" : "Saved"}
+              {uploads ? "Uploading…" : saving ? "Saving…" : dirtyCount > 1 ? `Save ${dirtyCount} sections` : dirtyCount === 1 ? "Save changes" : "Saved"}
             </button>
           </div>
         </header>
@@ -269,12 +275,16 @@ export default function AdminPanel() {
               <p>Loading content…</p>
             </div>
           ) : (
-            <div className="a-card">
+            <div className="a-card" inert={saving}>
               {section.fields.map((field) => (
                 <FieldInput
                   key={field.key}
                   field={field}
                   value={content[section.key]?.[field.key]}
+                  onBusy={(busy) => {
+                    setUploads((count) => count + (busy ? 1 : -1));
+                    if (busy) setStatus("");
+                  }}
                   onChange={(next) => setField(section.key, field.key, next)}
                 />
               ))}

@@ -1,60 +1,106 @@
 "use client";
 
 import { useRef, useState } from "react";
+import ReactPlayer from "react-player";
 import type { Field } from "@/lib/content";
-import { uploadMedia } from "@/lib/supabase";
+import { uploadMedia, uploadVideo } from "@/lib/supabase";
 
 type Row = Record<string, unknown>;
 
 /* ------------------------------------------------------------------ */
-/*  Media input — URL or upload, switchable                            */
+/*  Media uploads                                                     */
 /* ------------------------------------------------------------------ */
 
 function MediaInput({
   field,
   value,
   onChange,
+  onBusy,
 }: {
-  field: Extract<Field, { type: "image" }>;
+  field: Extract<Field, { type: "image" | "video" }>;
   value: string;
   onChange: (next: string) => void;
+  onBusy?: (busy: boolean) => void;
 }) {
+  const video = field.type === "video";
+  const controller = useRef<AbortController | null>(null);
+  const [percent, setPercent] = useState(0);
+  const [fileInfo, setFileInfo] = useState("");
+  const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  function useLink() {
+    try {
+      const url = new URL(link.trim());
+      if (url.username || url.password || (url.protocol !== "https:" &&
+        !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname)))) {
+        throw new Error();
+      }
+      setError("");
+      onChange(url.href);
+      setLink("");
+    } catch {
+      setError("Enter a public HTTPS video URL.");
+    }
+  }
+
   async function send(file: File | undefined) {
-    if (!file) return;
+    if (!file || controller.current) return;
+    if (!video && !file.type.startsWith("image/")) {
+      setError("Choose an image file.");
+      return;
+    }
+    const task = new AbortController();
+    controller.current = task;
     setBusy(true);
+    onBusy?.(true);
+    setPercent(0);
+    setFileInfo(`${file.name} · ${(file.size / 1e6).toFixed(1)} MB`);
     setError("");
     try {
-      onChange(await uploadMedia(file));
+      const next = video ? await uploadVideo(file, task.signal, setPercent) : await uploadMedia(file);
+      if (!task.signal.aborted) onChange(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed");
+      if (!task.signal.aborted) setError(e instanceof Error ? e.message : "Upload failed");
     } finally {
+      controller.current = null;
       setBusy(false);
+      onBusy?.(false);
     }
   }
 
   return (
-    <div className="a-media">
+    <div className="a-media" data-video={video || undefined}>
       {value ? (
         <div className="a-preview">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={value} alt="" />
+          {video ? (
+            value === "/homepage-sample.mp4" ? <span>Homepage sample video</span> :
+              ReactPlayer.canPlay?.(value) && !/\.(mp4|webm|ogv|mov|m4v)(?:$|[?#])/i.test(value) ? (
+                <div className="a-video-preview">
+                  <ReactPlayer key={value} src={value} controls muted playsInline width="100%" height="100%"
+                    onError={() => setError("Preview unavailable. Check that the video allows embedding.")} />
+                </div>
+              ) : (
+                <video src={value} controls muted playsInline preload="metadata" aria-label={field.label}
+                  onError={() => setError("Preview unavailable. Check that the link serves a playable video.")} />
+              )
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={value} alt="" />
+          )}
           <div className="a-preview-actions">
             <button type="button" className="a-btn a-btn-ghost" onClick={() => inputRef.current?.click()} disabled={busy}>
               {busy ? "Uploading…" : "Replace"}
             </button>
-            <button type="button" className="a-link" onClick={() => onChange("")}>
+            <button type="button" className="a-link" disabled={busy} onClick={() => { setError(""); onChange(""); }}>
               Remove
             </button>
           </div>
         </div>
       ) : (
-        /* Upload only — no URL box. Everything lives in Supabase storage, so
-           there is one place a file can come from and nothing to paste wrong. */
         <button
           type="button"
           className="a-drop"
@@ -72,20 +118,42 @@ function MediaInput({
           }}
           disabled={busy}
         >
-          <strong>{busy ? "Uploading…" : "Choose an image"}</strong>
+          <strong>{busy ? "Uploading…" : video ? "Choose an MP4 video" : "Choose an image"}</strong>
           <span>or drag it here</span>
         </button>
       )}
 
       <input
+        id={`f-${field.key}`}
         ref={inputRef}
         type="file"
-        accept="image/*"
-        onChange={(e) => void send(e.target.files?.[0])}
+        accept={video ? "video/mp4,.mp4" : "image/*"}
+        disabled={busy}
+        onChange={(e) => {
+          void send(e.target.files?.[0]);
+          e.target.value = "";
+        }}
         hidden
       />
 
-      {error ? <p className="a-error">{error}</p> : null}
+      {video && (
+        <div className="a-video-link">
+          <input className="a-input" type="url" placeholder="https://…" aria-label={`${field.label} link`}
+            value={link} disabled={busy} onChange={(event) => setLink(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Enter" && link.trim()) useLink(); }} />
+          <button className="a-btn a-btn-ghost" type="button" disabled={busy || !link.trim()}
+            onClick={useLink}>Use link</button>
+        </div>
+      )}
+      {video && busy ? (
+        <div className="a-transfer">
+          <span>{fileInfo}</span>
+          <progress aria-label="Upload progress" max={100} value={percent} />
+          <span>{percent}%</span>
+          <button className="a-link" type="button" onClick={() => controller.current?.abort()}>Cancel</button>
+        </div>
+      ) : null}
+      {error ? <p className="a-error" role="alert">{error}</p> : null}
     </div>
   );
 }
@@ -186,10 +254,12 @@ export default function FieldInput({
   field,
   value,
   onChange,
+  onBusy,
 }: {
   field: Field;
   value: unknown;
   onChange: (next: unknown) => void;
+  onBusy?: (busy: boolean) => void;
 }) {
   if (field.type === "list") {
     return (
@@ -208,8 +278,8 @@ export default function FieldInput({
         {field.label}
       </label>
 
-      {field.type === "image" ? (
-        <MediaInput field={field} value={text} onChange={onChange} />
+      {field.type === "image" || field.type === "video" ? (
+        <MediaInput field={field} value={text} onChange={onChange} onBusy={onBusy} />
       ) : field.type === "textarea" ? (
         <textarea id={`f-${field.key}`} className="a-input" rows={3} value={text} onChange={(e) => onChange(e.target.value)} />
       ) : (
